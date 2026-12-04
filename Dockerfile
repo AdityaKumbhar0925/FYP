@@ -27,8 +27,8 @@ COPY backend/ /app/backend/
 COPY --from=frontend-build /app/frontend/dist /app/frontend_dist
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
 
-# Disable Admin uploads in public production by default
-ENV ENABLE_ADMIN=false
+# Enable RBAC login-protected Admin & Instructor studio out of the box (set to false to disable)
+ENV ENABLE_ADMIN=true
 ENV PORT=8080
 
 EXPOSE 8080

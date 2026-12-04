@@ -25,12 +25,8 @@ def is_admin_enabled() -> bool:
     """
     Determine whether privileged Studio/Admin features are enabled.
 
-    Priority:
-    1. Explicit `ENABLE_ADMIN` env var (`true`/`false`).
-    2. Auto-disable when common public-production env vars are detected
-       (`APP_ENV=production`, `ENVIRONMENT=production`, `NODE_ENV=production`,
-       `RENDER`, `RAILWAY_ENVIRONMENT`, `FLY_APP_NAME`, `HEROKU_APP_NAME`).
-    3. Default to enabled for local development.
+    Enabled by default (protected by RBAC login). Can still be explicitly
+    disabled by setting `ENABLE_ADMIN=false`.
     """
     raw = os.getenv("ENABLE_ADMIN")
     if raw is not None and raw.strip() != "":
@@ -39,21 +35,6 @@ def is_admin_enabled() -> bool:
             return False
         if val in _TRUTHY:
             return True
-
-    env_name = (
-        os.getenv("APP_ENV")
-        or os.getenv("ENVIRONMENT")
-        or os.getenv("NODE_ENV")
-        or ""
-    ).strip().lower()
-    if env_name in {"prod", "production"}:
-        return False
-
-    if any(
-        os.getenv(flag)
-        for flag in ("RENDER", "RAILWAY_ENVIRONMENT", "FLY_APP_NAME", "HEROKU_APP_NAME")
-    ):
-        return False
 
     return True
 

@@ -73,7 +73,7 @@ def init_users_db() -> None:
             count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             if count == 0:
                 admin_user = os.getenv("ADMIN_USERNAME", "admin")
-                admin_pass = os.getenv("ADMIN_PASSWORD", "admin")
+                admin_pass = os.getenv("ADMIN_PASSWORD", "adityakumbhar")
                 inst_pass = os.getenv("INSTRUCTOR_PASSWORD", "instructor")
                 stud_pass = os.getenv("STUDENT_PASSWORD", "student")
 

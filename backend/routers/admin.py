@@ -3,14 +3,17 @@ from pydantic import BaseModel
 import os
 import tempfile
 import uuid
+from typing import Dict
 
 from core.auth import (
-    create_admin_token,
+    STUDIO_ROLES,
+    create_access_token,
     is_admin_enabled,
     require_admin,
     require_admin_enabled,
-    verify_credentials,
+    require_studio,
 )
+from core.users import authenticate_user
 from core.paths import (
     TEMPLATES_DIR,
     get_category_dir,
@@ -32,29 +35,36 @@ class LoginRequest(BaseModel):
 
 @router.get("/status")
 async def admin_status():
-    """Public check indicating whether Admin mode is enabled on this deployment."""
+    """Public check indicating whether Studio/Admin mode is enabled on this deployment."""
     return {"admin_enabled": is_admin_enabled()}
 
 
 @router.post("/login")
 async def admin_login(req: LoginRequest, _: None = Depends(require_admin_enabled)):
-    """Authenticate an administrator and return a signed bearer token."""
-    if not verify_credentials(req.username, req.password):
+    """Authenticate an instructor or admin for Studio access."""
+    user = authenticate_user(req.username, req.password)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid username or password.")
-    token = create_admin_token(req.username)
-    return {"token": token, "username": req.username, "expires_in": 28800}
+    if user["role"] not in STUDIO_ROLES:
+        raise HTTPException(status_code=403, detail="Student accounts cannot access Admin Studio.")
+    token = create_access_token(user["username"], user["role"])
+    return {"token": token, "username": user["username"], "role": user["role"], "expires_in": 28800}
 
 
 @router.get("/me")
-async def admin_me(admin_user: str = Depends(require_admin)):
-    """Verify that the caller's admin token is still valid."""
-    return {"authenticated": True, "username": admin_user}
+async def admin_me(studio_user: Dict[str, str] = Depends(require_studio)):
+    """Verify that the caller's Studio/Admin token is still valid."""
+    return {
+        "authenticated": True,
+        "username": studio_user["username"],
+        "role": studio_user["role"],
+    }
 
 
 @router.get("/list")
 async def list_scripts(
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _user: Dict[str, str] = Depends(require_studio),
 ):
     """List all scripts (both Draft and Published) in the requested category folder."""
     try:
@@ -67,7 +77,7 @@ async def list_scripts(
 @router.get("/template")
 async def get_template(
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _user: Dict[str, str] = Depends(require_studio),
 ):
     """Return the starter template code for modulation or demodulation."""
     try:
@@ -93,7 +103,7 @@ async def execute_script(
     file: UploadFile = File(...),
     params: str = Form("{}"),
     category: str = Form("modulation"),
-    _admin: str = Depends(require_admin),
+    _user: Dict[str, str] = Depends(require_studio),
 ):
     """Run a script in a temporary sandbox for Admin testing without saving or publishing."""
     try:
@@ -122,7 +132,7 @@ async def execute_script(
 async def save_draft(
     file: UploadFile = File(...),
     category: str = Form("modulation"),
-    _admin: str = Depends(require_admin),
+    _user: Dict[str, str] = Depends(require_studio),
 ):
     """Save a script to its category folder as an unpublished Draft (hidden from students)."""
     try:
@@ -151,7 +161,7 @@ async def save_draft(
 async def publish_script(
     file: UploadFile = File(...),
     category: str = Form("modulation"),
-    _admin: str = Depends(require_admin),
+    _admin: Dict[str, str] = Depends(require_admin),
 ):
     """Save a script to its category folder AND explicitly publish it to students."""
     try:
@@ -182,7 +192,7 @@ async def publish_script(
 async def publish_existing_script(
     script_name: str,
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _admin: Dict[str, str] = Depends(require_admin),
 ):
     """Publish a script already saved in the folder so students can access it."""
     try:
@@ -202,7 +212,7 @@ async def publish_existing_script(
 async def unpublish_script(
     script_name: str,
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _admin: Dict[str, str] = Depends(require_admin),
 ):
     """Hide a script from students while keeping its file in the folder as a Draft."""
     try:
@@ -219,7 +229,7 @@ async def unpublish_script(
 async def get_script(
     script_name: str,
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _user: Dict[str, str] = Depends(require_studio),
 ):
     """Read a script's source code for editing in Admin Studio."""
     try:
@@ -242,7 +252,7 @@ async def get_script(
 async def delete_script(
     script_name: str,
     category: str = Query("modulation"),
-    _admin: str = Depends(require_admin),
+    _admin: Dict[str, str] = Depends(require_admin),
 ):
     """Unpublish and permanently delete a script file from disk."""
     try:

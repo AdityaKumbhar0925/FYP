@@ -1,9 +1,9 @@
 const API_ORIGIN = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
-const ADMIN_TOKEN_KEY = 'commlearn_admin_token';
+const AUTH_TOKEN_KEY = 'commlearn_admin_token';
 
 export function getAdminToken() {
   try {
-    return sessionStorage.getItem(ADMIN_TOKEN_KEY) || '';
+    return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
   } catch {
     return '';
   }
@@ -11,7 +11,7 @@ export function getAdminToken() {
 
 export function setAdminToken(token) {
   try {
-    sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
   } catch {
     // Ignore storage quota errors
   }
@@ -19,7 +19,7 @@ export function setAdminToken(token) {
 
 export function clearAdminToken() {
   try {
-    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    sessionStorage.removeItem(AUTH_TOKEN_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -70,6 +70,15 @@ function postJson(path, body, options = {}) {
   });
 }
 
+function patchJson(path, body, options = {}) {
+  return requestJson(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    body: JSON.stringify(body),
+    ...options,
+  });
+}
+
 export const signalsApi = {
   list: () => requestJson('/api/signals/list'),
   getCustomSchema: (scriptName) =>
@@ -84,6 +93,22 @@ export const demodApi = {
   listSchemes: () => requestJson('/api/demodulate/schemes'),
   run: (scheme, params, seed) =>
     postJson(`/api/demodulate/${encodeURIComponent(scheme)}`, { params, seed }),
+};
+
+export const authApi = {
+  getStatus: () => requestJson('/api/auth/status'),
+  login: (username, password) =>
+    postJson('/api/auth/login', { username, password }),
+  register: (username, password) =>
+    postJson('/api/auth/register', { username, password }),
+  me: () => requestJson('/api/auth/me', { auth: true }),
+  listUsers: () => requestJson('/api/auth/users', { auth: true }),
+  createUser: (username, password, role) =>
+    postJson('/api/auth/users', { username, password, role }, { auth: true }),
+  updateUserRole: (username, role) =>
+    patchJson(`/api/auth/users/${encodeURIComponent(username)}/role`, { role }, { auth: true }),
+  deleteUser: (username) =>
+    requestJson(`/api/auth/users/${encodeURIComponent(username)}`, { method: 'DELETE', auth: true }),
 };
 
 export const adminApi = {

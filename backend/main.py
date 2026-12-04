@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routers import signals, admin, demodulation
+from core.users import init_users_db
+from routers import signals, admin, demodulation, auth
+
+init_users_db()
 
 app = FastAPI(title="Interactive Communication App API")
 
@@ -13,6 +16,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(demodulation.router, prefix="/api/demodulate", tags=["Demodulation"])

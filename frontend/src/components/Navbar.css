@@ -85,6 +85,38 @@
   justify-content: center;
 }
 
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border: 1px solid var(--card-border);
+  background: var(--card-surface);
+  color: var(--text-primary);
+}
+
+.role-pill.role-admin {
+  border-color: rgba(99, 102, 241, 0.4);
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--accent-primary);
+}
+
+.role-pill.role-instructor {
+  border-color: rgba(20, 184, 166, 0.4);
+  background: rgba(20, 184, 166, 0.14);
+  color: var(--accent-secondary);
+}
+
+.role-pill.role-student {
+  border-color: rgba(148, 163, 184, 0.35);
+  color: var(--text-secondary);
+}
+
 @media (max-width: 768px) {
   .navbar {
     width: calc(100% - 28px);

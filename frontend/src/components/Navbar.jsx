@@ -5,7 +5,7 @@ import { Activity, Radio, Shield, LayoutDashboard, Moon, Sun, GitBranch, LogIn, 
 import './Navbar.css';
 
 const Navbar = () => {
-  const { adminEnabled, isAdmin, logout } = useAuth();
+  const { adminEnabled, user, role, isAuthenticated, canAccessStudio, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [isDark, setIsDark] = useState(true);
@@ -47,9 +47,9 @@ const Navbar = () => {
           <Link to="/demodulator" className={`nav-link ${isActive('/demodulator')}`}>
             <GitBranch size={18} /> Demodulator
           </Link>
-          {adminEnabled && isAdmin && (
+          {canAccessStudio && (
             <Link to="/admin" className={`nav-link ${isActive('/admin')}`}>
-              <LayoutDashboard size={18} /> Admin Panel
+              <LayoutDashboard size={18} /> {role === 'admin' ? 'Admin Panel' : 'Studio'}
             </Link>
           )}
         </div>
@@ -63,27 +63,26 @@ const Navbar = () => {
           >
             {isDark ? <Sun size={17} /> : <Moon size={17} />}
           </button>
-          {adminEnabled && (
-            isAdmin ? (
+          {isAuthenticated ? (
+            <>
+              <span className={`role-pill role-${role}`} title={`Signed in as ${user?.username} (${role})`}>
+                <Shield size={13} />
+                {user?.username} · {role}
+              </span>
               <button
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-outline"
                 onClick={handleLogout}
-                title="Sign out of Admin Studio"
+                title="Sign out"
               >
-                <LogOut size={16} />
-                Logout (Admin)
+                <LogOut size={15} />
+                Logout
               </button>
-            ) : (
-              <Link to="/login" className="btn btn-sm btn-outline">
-                <LogIn size={16} />
-                Admin Login
-              </Link>
-            )
-          )}
-          {!adminEnabled && (
-            <span className="nav-link" style={{ cursor: 'default', opacity: 0.75, padding: '6px 10px' }}>
-              <Shield size={15} /> Student Mode
-            </span>
+            </>
+          ) : (
+            <Link to="/login" className="btn btn-sm btn-outline">
+              <LogIn size={15} />
+              {adminEnabled ? 'Login' : 'Student Login'}
+            </Link>
           )}
         </div>
       </div>

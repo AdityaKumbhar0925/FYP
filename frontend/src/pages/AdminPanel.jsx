@@ -19,13 +19,16 @@ import {
   Activity,
   GitBranch,
   FilePlus2,
+  Users,
+  UserPlus,
+  Shield,
 } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { adminApi } from '../api/client';
+import { adminApi, authApi } from '../api/client';
 import './AdminPanel.css';
 
 const AdminPanel = () => {
-  const { adminEnabled, isAdmin, authLoading, logout } = useAuth();
+  const { adminEnabled, isAuthenticated, canAccessStudio, canPublish, isAdmin, role, user, authLoading, logout } = useAuth();
   const fileInputRef = useRef(null);
 
   const [targetCategory, setTargetCategory] = useState('modulation'); // 'modulation' | 'demodulation'
@@ -42,6 +45,13 @@ const AdminPanel = () => {
   const [demodPreviewSteps, setDemodPreviewSteps] = useState(null);
   const [folderScripts, setFolderScripts] = useState([]);
 
+  // Admin-only User & Role management state
+  const [usersList, setUsersList] = useState([]);
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState('student');
+  const [userNotice, setUserNotice] = useState(null);
+
   const fetchScripts = useCallback(async () => {
     try {
       const data = await adminApi.listScripts(targetCategory);
@@ -49,15 +59,37 @@ const AdminPanel = () => {
         setFolderScripts(data.scripts);
       }
     } catch (err) {
+      if (err?.status === 401) {
+        logout();
+        return;
+      }
       console.error(err);
     }
-  }, [targetCategory]);
+  }, [targetCategory, logout]);
+
+  const fetchUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const data = await authApi.listUsers();
+      if (Array.isArray(data?.users)) {
+        setUsersList(data.users);
+      }
+    } catch (err) {
+      if (err?.status === 401) logout();
+    }
+  }, [isAdmin, logout]);
 
   useEffect(() => {
-    if (adminEnabled && isAdmin) {
+    if (canAccessStudio) {
       fetchScripts();
     }
-  }, [adminEnabled, isAdmin, fetchScripts]);
+  }, [canAccessStudio, fetchScripts]);
+
+  useEffect(() => {
+    if (isAdmin) {
+      fetchUsers();
+    }
+  }, [isAdmin, fetchUsers]);
 
   const handleCategorySwitch = (nextCat) => {
     if (nextCat === targetCategory) return;
@@ -285,11 +317,50 @@ const AdminPanel = () => {
     }
   };
 
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    if (!newUsername.trim() || !newPassword) {
+      setUserNotice({ type: 'error', text: 'Enter username and password.' });
+      return;
+    }
+    try {
+      const res = await authApi.createUser(newUsername.trim(), newPassword, newRole);
+      setUserNotice({ type: 'success', text: `Created ${res.user.role} account '${res.user.username}'.` });
+      setNewUsername('');
+      setNewPassword('');
+      setNewRole('student');
+      fetchUsers();
+    } catch (err) {
+      setUserNotice({ type: 'error', text: err.message || 'Failed to create user.' });
+    }
+  };
+
+  const handleRoleChange = async (username, nextRole) => {
+    try {
+      await authApi.updateUserRole(username, nextRole);
+      setUserNotice({ type: 'info', text: `Updated '${username}' role to ${nextRole}.` });
+      fetchUsers();
+    } catch (err) {
+      setUserNotice({ type: 'error', text: err.message || 'Failed to update role.' });
+    }
+  };
+
+  const handleDeleteUser = async (username) => {
+    if (!window.confirm(`Delete user '${username}'?`)) return;
+    try {
+      await authApi.deleteUser(username);
+      setUserNotice({ type: 'info', text: `Deleted user '${username}'.` });
+      fetchUsers();
+    } catch (err) {
+      setUserNotice({ type: 'error', text: err.message || 'Failed to delete user.' });
+    }
+  };
+
   if (authLoading) {
     return (
       <div className="access-denied glass-panel">
         <Loader2 size={44} className="spinner" />
-        <h2>Checking Admin Session...</h2>
+        <h2>Checking Session &amp; Permissions...</h2>
       </div>
     );
   }
@@ -298,14 +369,26 @@ const AdminPanel = () => {
     return (
       <div className="access-denied glass-panel">
         <ShieldAlert size={64} className="error-icon" />
-        <h2>Admin Disabled in Production</h2>
-        <p>Admin script uploads and studio controls are disabled on this public deployment.</p>
+        <h2>Studio Disabled in Production</h2>
+        <p>Admin &amp; Instructor script studio features are disabled on this public deployment.</p>
       </div>
     );
   }
 
-  if (!isAdmin) {
+  if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: '/admin' }} />;
+  }
+
+  if (!canAccessStudio) {
+    return (
+      <div className="access-denied glass-panel">
+        <ShieldAlert size={64} className="error-icon" />
+        <h2>403 — Insufficient Permissions</h2>
+        <p>
+          Signed in as <strong>{user?.username}</strong> (role: <code>{role}</code>). Only <strong>Instructor</strong> and <strong>Admin</strong> roles can access Script Studio.
+        </p>
+      </div>
+    );
   }
 
   const isDemod = targetCategory === 'demodulation';
@@ -316,9 +399,14 @@ const AdminPanel = () => {
       <div className="page-header glass-panel">
         <div className="page-header-top">
           <div className="page-header-copy">
-            <span className="eyebrow-badge">
-              <Zap size={13} /> Admin Console
-            </span>
+            <div className="studio-header-badges">
+              <span className="eyebrow-badge">
+                <Zap size={13} /> {isAdmin ? 'Admin Console' : 'Instructor Studio'}
+              </span>
+              <span className={`role-access-badge role-${role}`}>
+                <Shield size={12} /> {isAdmin ? 'Role: Admin (Full Publish & Users)' : 'Role: Instructor (Test & Draft Only)'}
+              </span>
+            </div>
             <h2>
               <Code className="inline-icon" /> Script Studio &amp; <span className="text-gradient">Publisher</span>
             </h2>
@@ -326,6 +414,90 @@ const AdminPanel = () => {
               Scripts placed in <code>simulations/</code> or <code>demodulations/</code> stay hidden as Drafts until you explicitly click <strong>Publish</strong>.
             </p>
           </div>
+
+          {isAdmin && (
+            <div className="upload-panel glass-panel">
+              <div className="scripts-section-header">
+                <div className="scripts-section-title" style={{ marginBottom: 0 }}>
+                  <Users size={16} /> Users &amp; Roles ({usersList.length})
+                </div>
+              </div>
+
+              <form className="user-create-form" onSubmit={handleCreateUser}>
+                <input
+                  type="text"
+                  className="user-input"
+                  placeholder="Username"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="user-input"
+                  placeholder="Password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+                <div className="user-create-row">
+                  <select
+                    className="user-role-select"
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value)}
+                  >
+                    <option value="student">student</option>
+                    <option value="instructor">instructor</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <button type="submit" className="btn btn-outline btn-xs">
+                    <UserPlus size={14} /> Add User
+                  </button>
+                </div>
+              </form>
+
+              {userNotice && (
+                <div className={`admin-notice notice-${userNotice.type}`}>
+                  {userNotice.text}
+                </div>
+              )}
+
+              <div className="scripts-list">
+                {usersList.map((u) => {
+                  const isSelf = u.username === user?.username;
+                  return (
+                    <div key={u.username} className="user-role-item">
+                      <span className="user-item-name">
+                        {u.username}
+                        {isSelf && <small className="self-tag"> (you)</small>}
+                      </span>
+                      <div className="user-item-controls">
+                        <select
+                          className="user-role-select compact"
+                          value={u.role}
+                          disabled={isSelf}
+                          onChange={(e) => handleRoleChange(u.username, e.target.value)}
+                          title={isSelf ? 'Cannot change your own role' : 'Change role'}
+                        >
+                          <option value="student">student</option>
+                          <option value="instructor">instructor</option>
+                          <option value="admin">admin</option>
+                        </select>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            className="script-action-btn delete"
+                            onClick={() => handleDeleteUser(u.username)}
+                            title={`Delete ${u.username}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="tabs" role="tablist" aria-label="Target script directory">
@@ -434,7 +606,8 @@ const AdminPanel = () => {
                 <button
                   className="btn btn-outline execute-btn"
                   onClick={handlePublish}
-                  disabled={!canExecute || publishing}
+                  disabled={!canPublish || !canExecute || publishing}
+                  title={canPublish ? 'Save and publish to students' : 'Admin role required to publish'}
                   style={{ borderColor: 'var(--success)', color: 'var(--success)' }}
                 >
                   {publishing ? <Loader2 size={16} className="spinner" /> : <Globe size={16} />}
@@ -474,13 +647,15 @@ const AdminPanel = () => {
                       </span>
                     </div>
                     <div className="script-actions">
-                      <button
-                        className={`script-action-btn ${script.published ? 'unpublish' : 'publish'}`}
-                        onClick={() => handleTogglePublish(script)}
-                        title={script.published ? 'Unpublish (hide from students)' : 'Publish to students'}
-                      >
-                        {script.published ? <EyeOff size={15} /> : <Globe size={15} />}
-                      </button>
+                      {canPublish && (
+                        <button
+                          className={`script-action-btn ${script.published ? 'unpublish' : 'publish'}`}
+                          onClick={() => handleTogglePublish(script)}
+                          title={script.published ? 'Unpublish (hide from students)' : 'Publish to students'}
+                        >
+                          {script.published ? <EyeOff size={15} /> : <Globe size={15} />}
+                        </button>
+                      )}
                       <button
                         className="script-action-btn edit"
                         onClick={() => handleEditScript(script.name)}
@@ -488,19 +663,105 @@ const AdminPanel = () => {
                       >
                         <Edit size={15} />
                       </button>
-                      <button
-                        className="script-action-btn delete"
-                        onClick={() => handleDeleteScript(script.name)}
-                        title="Delete this script"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {canPublish && (
+                        <button
+                          className="script-action-btn delete"
+                          onClick={() => handleDeleteScript(script.name)}
+                          title="Delete this script"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
               )}
             </div>
           </div>
+
+          {isAdmin && (
+            <div className="upload-panel glass-panel">
+              <div className="scripts-section-header">
+                <div className="scripts-section-title" style={{ marginBottom: 0 }}>
+                  <Users size={16} /> Users &amp; Roles ({usersList.length})
+                </div>
+              </div>
+
+              <form className="user-create-form" onSubmit={handleCreateUser}>
+                <input
+                  type="text"
+                  className="user-input"
+                  placeholder="Username"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                />
+                <input
+                  type="password"
+                  className="user-input"
+                  placeholder="Password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+                <div className="user-create-row">
+                  <select
+                    className="user-role-select"
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value)}
+                  >
+                    <option value="student">student</option>
+                    <option value="instructor">instructor</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <button type="submit" className="btn btn-outline btn-xs">
+                    <UserPlus size={14} /> Add User
+                  </button>
+                </div>
+              </form>
+
+              {userNotice && (
+                <div className={`admin-notice notice-${userNotice.type}`}>
+                  {userNotice.text}
+                </div>
+              )}
+
+              <div className="scripts-list">
+                {usersList.map((u) => {
+                  const isSelf = u.username === user?.username;
+                  return (
+                    <div key={u.username} className="user-role-item">
+                      <span className="user-item-name">
+                        {u.username}
+                        {isSelf && <small className="self-tag"> (you)</small>}
+                      </span>
+                      <div className="user-item-controls">
+                        <select
+                          className="user-role-select compact"
+                          value={u.role}
+                          disabled={isSelf}
+                          onChange={(e) => handleRoleChange(u.username, e.target.value)}
+                          title={isSelf ? 'Cannot change your own role' : 'Change role'}
+                        >
+                          <option value="student">student</option>
+                          <option value="instructor">instructor</option>
+                          <option value="admin">admin</option>
+                        </select>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            className="script-action-btn delete"
+                            onClick={() => handleDeleteUser(u.username)}
+                            title={`Delete ${u.username}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="results-cluster">

@@ -44,8 +44,9 @@ const MODULES = [
 ];
 
 const Home = () => {
-  const { adminEnabled } = useAuth();
-  const visibleModules = adminEnabled
+  const { adminEnabled, isAuthenticated, canAccessStudio } = useAuth();
+  const showStudioCard = adminEnabled && (!isAuthenticated || canAccessStudio);
+  const visibleModules = showStudioCard
     ? MODULES
     : MODULES.filter((mod) => mod.to !== '/admin');
 

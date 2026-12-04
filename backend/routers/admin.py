@@ -1,96 +1,261 @@
-from fastapi import APIRouter, UploadFile, File, Form
-import subprocess
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 import os
 import tempfile
 import uuid
 
+from core.auth import (
+    create_admin_token,
+    is_admin_enabled,
+    require_admin,
+    require_admin_enabled,
+    verify_credentials,
+)
+from core.paths import (
+    TEMPLATES_DIR,
+    get_category_dir,
+    get_script_path,
+    normalize_category,
+    validate_filename,
+    validate_script_name,
+)
+from core.registry import list_admin_scripts, mark_published, mark_unpublished
+from core.runner import run_admin_test_script
+
 router = APIRouter()
 
-# Resolve the backend root directory relative to this file's location
-# This file is at backend/routers/admin.py, so go up two levels to get backend/
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SIMULATIONS_DIR = os.path.join(BASE_DIR, "simulations")
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@router.get("/status")
+async def admin_status():
+    """Public check indicating whether Admin mode is enabled on this deployment."""
+    return {"admin_enabled": is_admin_enabled()}
+
+
+@router.post("/login")
+async def admin_login(req: LoginRequest, _: None = Depends(require_admin_enabled)):
+    """Authenticate an administrator and return a signed bearer token."""
+    if not verify_credentials(req.username, req.password):
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    token = create_admin_token(req.username)
+    return {"token": token, "username": req.username, "expires_in": 28800}
+
+
+@router.get("/me")
+async def admin_me(admin_user: str = Depends(require_admin)):
+    """Verify that the caller's admin token is still valid."""
+    return {"authenticated": True, "username": admin_user}
+
+
+@router.get("/list")
+async def list_scripts(
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """List all scripts (both Draft and Published) in the requested category folder."""
+    try:
+        cat = normalize_category(category)
+    except ValueError as exc:
+        return {"error": str(exc), "scripts": []}
+    return {"category": cat, "scripts": list_admin_scripts(cat)}
+
+
+@router.get("/template")
+async def get_template(
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Return the starter template code for modulation or demodulation."""
+    try:
+        cat = normalize_category(category)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    template_file = "demodulation_template.py" if cat == "demodulation" else "modulation_template.py"
+    template_path = os.path.join(TEMPLATES_DIR, template_file)
+    if not os.path.exists(template_path):
+        return {"error": f"Template '{template_file}' not found."}
+
+    with open(template_path, "r", encoding="utf-8") as f:
+        return {
+            "success": True,
+            "filename": "my_demodulation.py" if cat == "demodulation" else "my_simulation.py",
+            "code": f.read(),
+        }
+
 
 @router.post("/execute")
-async def execute_script(file: UploadFile = File(...), params: str = Form("{}")):
-    if not file.filename.endswith('.py'):
+async def execute_script(
+    file: UploadFile = File(...),
+    params: str = Form("{}"),
+    category: str = Form("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Run a script in a temporary sandbox for Admin testing without saving or publishing."""
+    try:
+        cat = normalize_category(category)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    if not (file.filename or "").endswith(".py"):
         return {"error": "Only .py files are allowed."}
 
     content = await file.read()
-    
-    script_id = str(uuid.uuid4())
-    temp_dir = tempfile.gettempdir()
-    script_path = os.path.join(temp_dir, f"script_{script_id}.py")
-    
+    target_dir = get_category_dir(cat)
+    script_path = os.path.join(tempfile.gettempdir(), f"script_{uuid.uuid4()}.py")
+
     with open(script_path, "wb") as f:
         f.write(content)
-        
+
     try:
-        # Execute the python script, passing the params as a command line argument
-        result = subprocess.run(["python", script_path, params], capture_output=True, text=True, timeout=10)
-        
-        output = result.stdout
-        error = result.stderr
-        return_code = result.returncode
-        
-        return {
-            "stdout": output,
-            "stderr": error,
-            "return_code": return_code
-        }
-    except subprocess.TimeoutExpired:
-        return {"error": "Script execution timed out after 10 seconds."}
-    except Exception as e:
-        return {"error": str(e)}
+        return run_admin_test_script(target_dir, script_path, params_json=params, timeout=10)
     finally:
         if os.path.exists(script_path):
             os.remove(script_path)
 
-@router.post("/publish")
-async def publish_script(file: UploadFile = File(...)):
-    if not file.filename.endswith('.py'):
-        return {"error": "Only .py files are allowed."}
+
+@router.post("/save-draft")
+async def save_draft(
+    file: UploadFile = File(...),
+    category: str = Form("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Save a script to its category folder as an unpublished Draft (hidden from students)."""
+    try:
+        cat = normalize_category(category)
+        safe_name = validate_filename(file.filename)
+    except ValueError as exc:
+        return {"error": str(exc)}
 
     content = await file.read()
-    
-    simulations_dir = SIMULATIONS_DIR
-    os.makedirs(simulations_dir, exist_ok=True)
-    
-    # Save the script into the backend simulations directory
-    script_path = os.path.join(simulations_dir, file.filename)
-    
+    target_dir = get_category_dir(cat)
+    os.makedirs(target_dir, exist_ok=True)
+    script_path = os.path.join(target_dir, safe_name)
+
     try:
         with open(script_path, "wb") as f:
             f.write(content)
-        return {"success": True, "message": f"Custom simulation '{file.filename}' successfully published for all students!"}
-    except Exception as e:
-        return {"error": f"Failed to publish: {str(e)}"}
+        return {
+            "success": True,
+            "message": f"Saved '{safe_name}' to {cat} drafts (not visible to students until published).",
+        }
+    except Exception as exc:
+        return {"error": f"Failed to save draft: {str(exc)}"}
+
+
+@router.post("/publish")
+async def publish_script(
+    file: UploadFile = File(...),
+    category: str = Form("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Save a script to its category folder AND explicitly publish it to students."""
+    try:
+        cat = normalize_category(category)
+        safe_name = validate_filename(file.filename)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    content = await file.read()
+    target_dir = get_category_dir(cat)
+    os.makedirs(target_dir, exist_ok=True)
+    script_path = os.path.join(target_dir, safe_name)
+
+    try:
+        with open(script_path, "wb") as f:
+            f.write(content)
+        stem = safe_name[:-3]
+        mark_published(cat, stem)
+        return {
+            "success": True,
+            "message": f"Published '{safe_name}'! Students can now access it.",
+        }
+    except Exception as exc:
+        return {"error": f"Failed to publish: {str(exc)}"}
+
+
+@router.post("/publish-existing/{script_name}")
+async def publish_existing_script(
+    script_name: str,
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Publish a script already saved in the folder so students can access it."""
+    try:
+        cat = normalize_category(category)
+        script_path = get_script_path(cat, script_name)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    if not os.path.exists(script_path):
+        return {"error": f"Script '{script_name}.py' not found."}
+
+    mark_published(cat, script_name)
+    return {"success": True, "message": f"Published '{script_name}.py' to students!"}
+
+
+@router.post("/unpublish/{script_name}")
+async def unpublish_script(
+    script_name: str,
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Hide a script from students while keeping its file in the folder as a Draft."""
+    try:
+        cat = normalize_category(category)
+        validate_script_name(script_name)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    mark_unpublished(cat, script_name)
+    return {"success": True, "message": f"Unpublished '{script_name}.py'. Kept as draft."}
+
+
+@router.get("/script/{script_name}")
+async def get_script(
+    script_name: str,
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Read a script's source code for editing in Admin Studio."""
+    try:
+        cat = normalize_category(category)
+        script_path = get_script_path(cat, script_name)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    if not os.path.exists(script_path):
+        return {"error": f"Script '{script_name}' not found."}
+
+    try:
+        with open(script_path, "r", encoding="utf-8") as f:
+            return {"success": True, "code": f.read()}
+    except Exception as exc:
+        return {"error": f"Failed to read script: {str(exc)}"}
+
 
 @router.delete("/delete/{script_name}")
-async def delete_script(script_name: str):
-    simulations_dir = SIMULATIONS_DIR
-    script_path = os.path.join(simulations_dir, f"{script_name}.py")
-    
+async def delete_script(
+    script_name: str,
+    category: str = Query("modulation"),
+    _admin: str = Depends(require_admin),
+):
+    """Unpublish and permanently delete a script file from disk."""
+    try:
+        cat = normalize_category(category)
+        script_path = get_script_path(cat, script_name)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+    mark_unpublished(cat, script_name)
     if os.path.exists(script_path):
         try:
             os.remove(script_path)
             return {"success": True, "message": f"Script '{script_name}' deleted successfully."}
-        except Exception as e:
-            return {"error": f"Failed to delete: {str(e)}"}
-    else:
-        return {"error": f"Script '{script_name}' not found."}
-
-@router.get("/script/{script_name}")
-async def get_script(script_name: str):
-    simulations_dir = SIMULATIONS_DIR
-    script_path = os.path.join(simulations_dir, f"{script_name}.py")
-    
-    if os.path.exists(script_path):
-        try:
-            with open(script_path, "r", encoding="utf-8") as f:
-                content = f.read()
-            return {"success": True, "code": content}
-        except Exception as e:
-            return {"error": f"Failed to read script: {str(e)}"}
-    else:
-        return {"error": f"Script '{script_name}' not found."}
+        except Exception as exc:
+            return {"error": f"Failed to delete: {str(exc)}"}
+    return {"error": f"Script '{script_name}' not found."}

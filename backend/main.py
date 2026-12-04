@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routers import signals, admin
+from routers import signals, admin, demodulation
 
 app = FastAPI(title="Interactive Communication App API")
 
@@ -15,6 +15,7 @@ app.add_middleware(
 
 app.include_router(signals.router, prefix="/api/signals", tags=["Signals"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
+app.include_router(demodulation.router, prefix="/api/demodulate", tags=["Demodulation"])
 
 @app.get("/")
 def read_root():

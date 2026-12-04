@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { useAuth } from '../App';
-import { Activity, Radio, Shield, LayoutDashboard, Moon, Sun } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/useAuth';
+import { Activity, Radio, Shield, LayoutDashboard, Moon, Sun, GitBranch, LogIn, LogOut } from 'lucide-react';
 import './Navbar.css';
 
 const Navbar = () => {
-  const { isAdmin, setIsAdmin } = useAuth();
+  const { adminEnabled, isAdmin, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [isDark, setIsDark] = useState(true);
 
   useEffect(() => {
@@ -14,7 +15,12 @@ const Navbar = () => {
     document.documentElement.setAttribute('data-theme', 'dark');
   }, []);
 
-  const toggleAdmin = () => setIsAdmin(!isAdmin);
+  const handleLogout = () => {
+    logout();
+    if (location.pathname === '/admin') {
+      navigate('/');
+    }
+  };
   const toggleTheme = () => {
     const nextTheme = !isDark;
     setIsDark(nextTheme);
@@ -38,7 +44,10 @@ const Navbar = () => {
           <Link to="/visualizer" className={`nav-link ${isActive('/visualizer')}`}>
             <Activity size={18} /> Visualizer
           </Link>
-          {isAdmin && (
+          <Link to="/demodulator" className={`nav-link ${isActive('/demodulator')}`}>
+            <GitBranch size={18} /> Demodulator
+          </Link>
+          {adminEnabled && isAdmin && (
             <Link to="/admin" className={`nav-link ${isActive('/admin')}`}>
               <LayoutDashboard size={18} /> Admin Panel
             </Link>
@@ -46,16 +55,36 @@ const Navbar = () => {
         </div>
 
         <div className="navbar-actions">
-          <button className="btn btn-outline theme-toggle" onClick={toggleTheme} style={{marginRight: '12px', padding: '8px'}}>
-            {isDark ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
-          <button 
-            className={`btn ${isAdmin ? 'btn-primary' : 'btn-outline'}`}
-            onClick={toggleAdmin}
+          <button
+            className="btn btn-outline theme-toggle"
+            onClick={toggleTheme}
+            aria-label="Toggle color theme"
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            <Shield size={18} />
-            {isAdmin ? 'Admin Mode (ON)' : 'Student Mode'}
+            {isDark ? <Sun size={17} /> : <Moon size={17} />}
           </button>
+          {adminEnabled && (
+            isAdmin ? (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={handleLogout}
+                title="Sign out of Admin Studio"
+              >
+                <LogOut size={16} />
+                Logout (Admin)
+              </button>
+            ) : (
+              <Link to="/login" className="btn btn-sm btn-outline">
+                <LogIn size={16} />
+                Admin Login
+              </Link>
+            )
+          )}
+          {!adminEnabled && (
+            <span className="nav-link" style={{ cursor: 'default', opacity: 0.75, padding: '6px 10px' }}>
+              <Shield size={15} /> Student Mode
+            </span>
+          )}
         </div>
       </div>
     </nav>

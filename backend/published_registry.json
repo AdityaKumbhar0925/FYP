@@ -1,0 +1,25 @@
+{
+  "modulation": [
+    "ask_simulation",
+    "ber_comparison",
+    "pam",
+    "pulse_shaping_eye",
+    "qam16",
+    "snrvsber",
+    "testsim"
+  ],
+  "demodulation": [
+    "am",
+    "ask",
+    "bpsk",
+    "fm",
+    "fsk",
+    "ofdm",
+    "pam",
+    "pm",
+    "qam16",
+    "qpsk",
+    "thisisdemod",
+    "thisisnewmod"
+  ]
+}
